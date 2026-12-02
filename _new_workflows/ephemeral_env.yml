@@ -30,6 +30,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Status - started
+        uses: ./.github/actions/pr-status
+        with:
+          heading: "⏳ Creating preview environment"
+          steps: "[x] Pipeline started|[ ] Unit tests|[ ] Build image|[ ] Deploy stack|[ ] Smoke test"
+
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -53,6 +59,12 @@ jobs:
           docker build --provenance=false -t "$IMAGE" .
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Status - deploying
+        uses: ./.github/actions/pr-status
+        with:
+          heading: "⏳ Creating preview environment"
+          steps: "[x] Pipeline started|[x] Unit tests|[x] Build image|[ ] Deploy stack|[ ] Smoke test"
 
       - name: Deploy preview stack
         run: |
@@ -80,6 +92,12 @@ jobs:
                  --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
           echo "url=$URL" >> "$GITHUB_OUTPUT"
 
+      - name: Status - testing
+        uses: ./.github/actions/pr-status
+        with:
+          heading: "⏳ Creating preview environment"
+          steps: "[x] Pipeline started|[x] Unit tests|[x] Build image|[x] Deploy stack|[ ] Smoke test"
+
       - name: Smoke test the deployed preview
         run: bash scripts/smoke_test.sh "${{ steps.url.outputs.url }}" "$STACK"
 
@@ -101,6 +119,13 @@ jobs:
             const mine = comments.find(c => c.body && c.body.includes(marker));
             if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
             else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+      - name: Status - failed
+        if: failure()
+        uses: ./.github/actions/pr-status
+        with:
+          heading: "❌ Preview environment failed"
+          steps: "[ ] See the pipeline run for the failing step"
 
   cleanup_preview:
     if: github.event.action == 'closed'

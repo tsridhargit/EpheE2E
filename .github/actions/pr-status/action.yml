@@ -1,0 +1,29 @@
+name: PR status comment
+description: Create or update the sticky "ephemeral environment" comment on the pull request with a progress checklist.
+inputs:
+  heading:
+    description: Comment heading
+    required: true
+  steps:
+    description: "Checklist items separated by |, each starting with [x] (done) or [ ] (pending)"
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@v7
+      env:
+        HEADING: ${{ inputs.heading }}
+        STEPS: ${{ inputs.steps }}
+      with:
+        script: |
+          const marker = '<!-- ephemeral-env -->';
+          const run = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+          const list = process.env.STEPS.split('|')
+            .map(s => '- ' + s.trim().replace(/^\[x\]\s*/, '✅ ').replace(/^\[ \]\s*/, '⬜ ')).join('\n');
+          const body = `${marker}\n### ${process.env.HEADING}\n\n${list}\n\n[View pipeline run](${run})`;
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
+          const mine = comments.find(c => c.body && c.body.includes(marker));
+          if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+          else await github.rest.issues.createComment({ owner, repo, issue_number, body });
