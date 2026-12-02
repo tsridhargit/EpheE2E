@@ -20,9 +20,16 @@ Parameters:
     Type: String
     Default: ''
     Description: Required when CreateOidcProvider is false
+  SubjectPrefix:
+    Type: String
+    Default: ''
+    Description: >
+      Optional. The repo's OIDC subject prefix when GitHub uses immutable subjects, e.g.
+      repo:owner@123/repo@456  (from: gh api repos/OWNER/REPO/actions/oidc/customization/sub).
 
 Conditions:
   MakeProvider: !Equals [!Ref CreateOidcProvider, 'true']
+  HasPrefix: !Not [!Equals [!Ref SubjectPrefix, '']]
 
 Resources:
   GitHubOidcProvider:
@@ -83,6 +90,8 @@ Resources:
                 token.actions.githubusercontent.com:sub:
                   - !Sub 'repo:${GitHubOrg}/${GitHubRepo}:pull_request'
                   - !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main'
+                  - !If [HasPrefix, !Sub '${SubjectPrefix}:pull_request', !Ref 'AWS::NoValue']
+                  - !If [HasPrefix, !Sub '${SubjectPrefix}:ref:refs/heads/main', !Ref 'AWS::NoValue']
       Policies:
         - PolicyName: manage-pulse-stacks-only
           PolicyDocument:

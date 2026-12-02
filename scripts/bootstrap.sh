@@ -23,13 +23,17 @@ else
   CREATE=false; echo "Reusing existing OIDC provider: $PROVIDER_ARN"
 fi
 
+# GitHub may use "immutable" OIDC subjects (repo:owner@id/repo@id); trust whatever this repo really sends.
+SUB_PREFIX=$(gh api "repos/$ORG/$REPO/actions/oidc/customization/sub" --jq '.sub_claim_prefix // ""' 2>/dev/null || true)
+EXTRA=(); [ -n "$SUB_PREFIX" ] && { EXTRA=("SubjectPrefix=$SUB_PREFIX"); echo "OIDC subject prefix: $SUB_PREFIX"; }
+
 aws cloudformation deploy \
   --region "$REGION" \
   --stack-name "$STACK" \
   --template-file infra/bootstrap/ci-role.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides "GitHubOrg=$ORG" "GitHubRepo=$REPO" \
-      "CreateOidcProvider=$CREATE" "ExistingOidcProviderArn=$PROVIDER_ARN"
+      "CreateOidcProvider=$CREATE" "ExistingOidcProviderArn=$PROVIDER_ARN" "${EXTRA[@]}"
 
 out() { aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
         --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
