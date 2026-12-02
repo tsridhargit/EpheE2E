@@ -50,6 +50,16 @@ _PAGE = """<!doctype html>
   .links a { color:var(--accent); margin-left:12px; }
   .empty { text-align:center; color:var(--muted); padding:28px; }
   #err { color:var(--bad); }
+  .tools { display:none; gap:10px; flex-wrap:wrap; align-items:center; margin:0 0 18px; }
+  .tools.on { display:flex; }
+  .btn { font:inherit; font-weight:600; font-size:14px; padding:9px 16px; border:0; border-radius:8px;
+         background:var(--accent); color:#fff; cursor:pointer; }
+  .btn.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); }
+  .btn.danger { background:var(--bad); }
+  .btn:disabled { opacity:.55; cursor:wait; }
+  .btn.sm { font-size:12px; padding:4px 10px; margin-left:12px; }
+  #msg { font-size:14px; color:var(--muted); }
+  #msg a { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -62,6 +72,11 @@ _PAGE = """<!doctype html>
   <h1>Ephemeral environments</h1>
   <p class="sub">One stack per pull request. They appear when a PR opens and disappear when it closes.
      <span id="upd"></span> <span id="err"></span></p>
+  <div class="tools" id="tools">
+    <button class="btn" id="b-new">+ New environment</button>
+    <button class="btn ghost" id="b-all">End demo (close all)</button>
+    <span id="msg"></span>
+  </div>
   <div class="stats">
     <div class="stat"><b id="n-prev">0</b><span>PR previews live</span></div>
     <div class="stat"><b id="n-busy">0</b><span>in progress</span></div>
@@ -86,6 +101,8 @@ function row(e) {
   const links = [];
   if (e.url) links.push(`<a href="${esc(e.url)}" target="_blank" rel="noreferrer">Open app ↗</a>`);
   if (e.pr_url) links.push(`<a href="${esc(e.pr_url)}" target="_blank" rel="noreferrer">Pull request #${esc(e.pr)} ↗</a>`);
+  if (CTL && e.kind === 'preview' && e.tone !== 'gone' && e.tone !== 'busy-del' && e.label !== 'Deleting')
+    links.push(`<button class="btn danger sm" data-close="${esc(e.pr)}">Close</button>`);
   const sha = e.sha ? ' · commit ' + esc(e.sha) : '';
   return `<div class="row ${e.kind} ${e.tone === 'gone' ? 'gone' : ''} ${e.name === HERE ? 'here' : ''}">
     <span class="name">${esc(e.name)}</span><span class="pill ${esc(e.tone)}">${esc(e.label)}</span>
@@ -104,7 +121,34 @@ async function load() {
     $('upd').textContent = 'Updated ' + new Date().toLocaleTimeString() + '.'; $('err').textContent = d.note || '';
   } catch (e) { $('err').textContent = e.message; }
 }
-load(); setInterval(load, 4000);
+let CTL = false;
+async function ctl(path) {
+  const r = await fetch('ctl/' + path, { method: 'POST', headers: { 'x-requested-with': 'pulse-dashboard' } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('request failed (' + r.status + ')'));
+  return d;
+}
+async function act(btn, fn) {
+  btn.disabled = true; $('msg').textContent = '';
+  try { await fn(); } catch (e) { $('msg').textContent = e.message; $('msg').style.color = 'var(--bad)'; }
+  btn.disabled = false; load();
+}
+$('b-new').onclick = ev => act(ev.target, async () => {
+  const d = await ctl('create');
+  $('msg').style.color = ''; $('msg').innerHTML = `Opened <a href="${esc(d.url)}" target="_blank" rel="noreferrer">PR #${esc(d.pr)}</a>. The environment appears below in about 30 seconds.`;
+});
+$('b-all').onclick = ev => act(ev.target, async () => {
+  const d = await ctl('close-all');
+  $('msg').style.color = ''; $('msg').textContent = d.closed.length ? 'Closed PR ' + d.closed.join(', ') + '. Cleanup is running.' : 'No open demo PRs.';
+});
+$('list').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-close]'); if (!b) return;
+  if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Sure?'; setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Close'; }, 3000); return; }
+  act(b, async () => { await ctl('close/' + b.dataset.close); $('msg').style.color = ''; $('msg').textContent = 'Closed PR #' + b.dataset.close + '. Cleanup is running.'; });
+});
+fetch('ctl/status').then(r => r.ok ? r.json() : { enabled: false }).catch(() => ({ enabled: false }))
+  .then(d => { CTL = !!d.enabled; $('tools').classList.toggle('on', CTL); load(); });
+setInterval(load, 4000);
 </script>
 </body>
 </html>

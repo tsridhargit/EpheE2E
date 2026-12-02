@@ -7,7 +7,7 @@ Using Claude Code*.
 
 ```
  devcontainer ──► Git repo ──► GitHub Actions ──► PR preview (stack preview-pr-<N>)
- (Claude Code)   app + infra    ephemeral_env.yml   own EC2 instance + DynamoDB table
+ (Claude Code)   app + infra    ephemeral_env.yml   own Lambda + DynamoDB table
                  + workflows    deploy_main.yml  ──► main env (stack pulse-demo)
 ```
 
@@ -15,9 +15,10 @@ Using Claude Code*.
 
 | Resource | Purpose |
 |---|---|
-| EC2 instance (t3.xlarge, existing subnet and security group) | Runs the container image; public URL `http://<ip>:48080/` (shared, pre-approved security group) |
+| Lambda function (container image) + HTTPS function URL | Runs the app; public URL `https://<id>.lambda-url.<region>.on.aws/` |
 | DynamoDB table (on-demand) | Guestbook entries, one table per environment |
-| Instance IAM role | Least privilege: `PutItem`/`Query` on its own table, and pull from the one Pulse ECR repository |
+| Function IAM role | Least privilege: `PutItem`/`Query` on its own table, read-only CloudFormation for the dashboard |
+| CloudWatch log group | 7-day retention, deleted with the stack |
 
 Shared, created once by the bootstrap: an ECR repository `pulse-demo` (one image tag per commit) and a
 GitHub OIDC deployer role that can only manage stacks named `preview-pr-*` / `pulse-demo`.
@@ -25,11 +26,8 @@ GitHub OIDC deployer role that can only manage stacks named `preview-pr-*` / `pu
 One CloudFormation stack = one environment. The same `infra/template.yaml` makes `pulse-demo` (main)
 and `preview-pr-<N>` (each PR). Deleting the stack removes everything.
 
-> Design note: the first versions used Lambda and then App Runner, but AWS reports the demo account as
-> "temporarily restricted" for those services, so compute is a small EC2 instance (the spec allows swapping
-> resources). The AWS org SCP requires Owner/Project/Application/Environment tags and existing networking, so the
-> template reuses the account's subnet, security group and AMI; only IPs allowed on port 48080 can open the app.
-> The workflow shape and the preview/cleanup behavior are unchanged.
+The app also serves `/envs`, a live **Environments Dashboard** that lists the stacks from CloudFormation. Behind a portal
+login it can create demo PRs and close them (see `DEMO.md`).
 
 ## Repo layout
 
@@ -42,7 +40,7 @@ infra/bootstrap/ci-role.yaml        one-time: OIDC trust, scoped deployer role, 
 Dockerfile                          container image (python:3.12-slim, port 8080)
 src/                                app code (server.py entrypoint, app.py handler, pulse/ logic)
 tests/                              unit tests (run before every deploy)
-scripts/                            run-all, bootstrap, deploy (optional), demo, smoke_test, run_local, teardown
+scripts/                            run-all, sandbox (up/down), bootstrap, demo, smoke_test, run_local, teardown
 DEMO.md                             presenter runbook
 ```
 
@@ -50,7 +48,7 @@ DEMO.md                             presenter runbook
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                          # 26 tests
+pytest -q                          # 32 tests
 python scripts/run_local.py        # http://localhost:8080
 bash scripts/smoke_test.sh http://localhost:8080 local
 ```
@@ -73,8 +71,6 @@ repo, and lets GitHub Actions build the image and deploy `pulse-demo`; then it u
 |---|---|
 | `AWS_ROLE_ARN` | deployer role created by the bootstrap |
 | `AWS_REGION` | e.g. `us-east-1` |
-| `RUNNER_MODE` | optional: `cloud-workspace` for Intuit Cloud Workspaces runners (see spec, CAP-2091) |
-| `WORKDIR` | optional: fixed working directory for that runner |
 
 ## Cleanup
 
