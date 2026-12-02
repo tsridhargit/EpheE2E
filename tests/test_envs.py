@@ -59,3 +59,17 @@ def test_recreated_pr_shows_only_latest_and_deleted_has_no_url():
     assert by["preview-pr-1"]["label"] == "Deploying" and by["preview-pr-2"]["label"] == "Deleted"
     assert by["preview-pr-2"]["url"] is None
     assert rows[-1]["tone"] == "gone"
+
+
+def test_console_links_point_at_this_environments_resources():
+    from pulse.envs import console_links
+    c = console_links("eu-north-1", "preview-pr-7", "arn:aws:cloudformation:eu-north-1:1:stack/preview-pr-7/abc")
+    assert c["function"].endswith("#/functions/preview-pr-7-fn")
+    assert "table?name=preview-pr-7-entries" in c["table"]
+    assert "stackId=arn%3Aaws%3Acloudformation" in c["stack"]
+    assert "%252Faws%252Flambda%252Fpreview-pr-7-fn" in c["logs"]
+
+
+def test_deleted_environment_has_no_console_links():
+    cfn = FakeCfn([summ("preview-pr-9", "DELETE_COMPLETE", 1, deleted=T0)], {})
+    assert list_environments(cfn)[0]["aws"] is None

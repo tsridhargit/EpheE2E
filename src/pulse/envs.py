@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from urllib.parse import quote
 
 _NAME = re.compile(r"^(pulse-demo|preview-pr-(\d+))$")
 
@@ -21,6 +22,18 @@ def classify(status: str) -> tuple[str, str]:
     return "Failed", "bad"
 
 
+def console_links(region: str, name: str, stack_id: str) -> dict:
+    """Deep links into the AWS console for the resources one environment owns."""
+    base = f"https://{region}.console.aws.amazon.com"
+    fn, table = f"{name}-fn", f"{name}-entries"
+    return {
+        "stack": f"{base}/cloudformation/home?region={region}#/stacks/stackinfo?stackId={quote(stack_id, safe='')}",
+        "function": f"{base}/lambda/home?region={region}#/functions/{fn}",
+        "table": f"{base}/dynamodbv2/home?region={region}#table?name={table}",
+        "logs": f"{base}/cloudwatch/home?region={region}#logsV2:log-groups/log-group/{quote(quote('/aws/lambda/' + fn, safe=''), safe='')}",
+    }
+
+
 def _iso(dt) -> str | None:
     return dt.isoformat() if dt else None
 
@@ -30,6 +43,8 @@ def list_environments(cfn=None, repo: str | None = None, limit: int = 12) -> lis
         import boto3
         cfn = boto3.client("cloudformation")
     repo = repo if repo is not None else os.environ.get("GITHUB_REPO", "")
+    region = (os.environ.get("AWS_REGION") or getattr(getattr(cfn, "meta", None), "region_name", None)
+              or "eu-north-1")
 
     latest: dict[str, dict] = {}
     for page in cfn.get_paginator("list_stacks").paginate():
@@ -57,6 +72,7 @@ def list_environments(cfn=None, repo: str | None = None, limit: int = 12) -> lis
             "url": None,
             "sha": None,
             "pr_url": f"https://github.com/{repo}/pull/{pr}" if pr and repo else None,
+            "aws": None if tone == "gone" else console_links(region, name, s["StackId"]),
         }
         if tone != "gone":
             try:

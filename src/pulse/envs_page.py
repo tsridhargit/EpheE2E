@@ -48,6 +48,8 @@ _PAGE = """<!doctype html>
   @keyframes p { 50% { opacity:.25; } }
   .links { grid-column:2; justify-self:end; font-size:14px; }
   .links a { color:var(--accent); margin-left:12px; }
+  .aws { grid-column:1 / -1; font-size:13px; color:var(--muted); margin-top:2px; }
+  .aws a { color:var(--accent); margin-left:10px; }
   .empty { text-align:center; color:var(--muted); padding:28px; }
   #err { color:var(--bad); }
   .tools { display:none; gap:10px; flex-wrap:wrap; align-items:center; margin:0 0 18px; }
@@ -103,11 +105,14 @@ function row(e) {
   if (e.pr_url) links.push(`<a href="${esc(e.pr_url)}" target="_blank" rel="noreferrer">Pull request #${esc(e.pr)} ↗</a>`);
   if (CTL && e.kind === 'preview' && e.tone !== 'gone' && e.tone !== 'busy-del' && e.label !== 'Deleting')
     links.push(`<button class="btn danger sm" data-close="${esc(e.pr)}">Close</button>`);
+  const aws = e.aws ? `<span class="aws">AWS console:` +
+    [['stack','CloudFormation stack'],['function','Lambda function'],['table','DynamoDB table'],['logs','Logs']]
+      .map(([k, t]) => `<a href="${esc(e.aws[k])}" target="_blank" rel="noreferrer">${t} ↗</a>`).join('') + '</span>' : '';
   const sha = e.sha ? ' · commit ' + esc(e.sha) : '';
   return `<div class="row ${e.kind} ${e.tone === 'gone' ? 'gone' : ''} ${e.name === HERE ? 'here' : ''}">
     <span class="name">${esc(e.name)}</span><span class="pill ${esc(e.tone)}">${esc(e.label)}</span>
     <span class="meta">${e.kind === 'main' ? 'main branch' : 'PR #' + esc(e.pr)} · ${when}${sha}${e.name === HERE ? ' · serving this page' : ''}</span>
-    <span class="links">${links.join('')}</span></div>`;
+    <span class="links">${links.join('')}</span>${aws}</div>`;
 }
 async function load() {
   try {
