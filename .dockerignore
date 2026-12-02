@@ -1,0 +1,11 @@
+.git
+.github
+.devcontainer
+infra
+tests
+scripts
+**/__pycache__
+.pytest_cache
+*.md
+.packaged.yaml
+.last-url-*

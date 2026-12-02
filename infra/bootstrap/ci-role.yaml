@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  One-time bootstrap for the Pulse demo account: GitHub OIDC trust, a deployer role that can ONLY
+  manage stacks named preview-pr-* and pulse-demo, and the shared ECR repository for app images.
+  No long-lived AWS keys are stored in GitHub.
+
+Parameters:
+  GitHubOrg:
+    Type: String
+    Description: GitHub org or user that owns the repo
+  GitHubRepo:
+    Type: String
+    Description: Repository name
+  CreateOidcProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+    Description: Set to false if the account already has the token.actions.githubusercontent.com provider
+  ExistingOidcProviderArn:
+    Type: String
+    Default: ''
+    Description: Required when CreateOidcProvider is false
+
+Conditions:
+  MakeProvider: !Equals [!Ref CreateOidcProvider, 'true']
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  # Kept from the first version of this stack (unused by the App Runner design).
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'pulse-demo-artifacts-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-build-artifacts, Status: Enabled, ExpirationInDays: 14 }
+
+  # Shared image repository; every environment pulls a different tag (the commit SHA).
+  EcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: pulse-demo
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"keep the newest 30 images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
+          "action":{"type":"expire"}}]}
+      Tags:
+        - { Key: Project, Value: pulse-demo }
+
+  DeployerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: pulse-demo-github-deployer
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If [MakeProvider, !Ref GitHubOidcProvider, !Ref ExistingOidcProviderArn]
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub:
+                  - !Sub 'repo:${GitHubOrg}/${GitHubRepo}:pull_request'
+                  - !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main'
+      Policies:
+        - PolicyName: manage-pulse-stacks-only
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Stacks
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateStack
+                  - cloudformation:UpdateStack
+                  - cloudformation:DeleteStack
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:ListStackResources
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/preview-pr-*/*'
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/pulse-demo/*'
+              - Sid: TemplateSummary
+                Effect: Allow
+                Action: [cloudformation:GetTemplateSummary, cloudformation:ValidateTemplate]
+                Resource: '*'
+              - Sid: EcrLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: EcrPushPullPulseRepoOnly
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:DescribeImages
+                Resource: !GetAtt EcrRepository.Arn
+              # App Runner resource-level scoping: services named preview-pr-* / pulse-demo, plus the
+              # account's autoscaling configurations that CreateService references by default.
+              - Sid: AppRunnerServices
+                Effect: Allow
+                Action:
+                  - apprunner:CreateService
+                  - apprunner:DeleteService
+                  - apprunner:DescribeService
+                  - apprunner:UpdateService
+                  - apprunner:ListOperations
+                  - apprunner:TagResource
+                  - apprunner:UntagResource
+                  - apprunner:ListTagsForResource
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apprunner:${AWS::Region}:${AWS::AccountId}:service/preview-pr-*/*'
+                  - !Sub 'arn:${AWS::Partition}:apprunner:${AWS::Region}:${AWS::AccountId}:service/pulse-demo/*'
+                  - !Sub 'arn:${AWS::Partition}:apprunner:${AWS::Region}:${AWS::AccountId}:autoscalingconfiguration/*'
+              - Sid: AppRunnerServiceLinkedRole
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/apprunner.amazonaws.com/AWSServiceRoleForAppRunner'
+                Condition:
+                  StringEquals: { 'iam:AWSServiceName': apprunner.amazonaws.com }
+              - Sid: Tables
+                Effect: Allow
+                Action:
+                  - dynamodb:CreateTable
+                  - dynamodb:DeleteTable
+                  - dynamodb:DescribeTable
+                  - dynamodb:UpdateTable
+                  - dynamodb:DescribeContinuousBackups
+                  - dynamodb:DescribeTimeToLive
+                  - dynamodb:TagResource
+                  - dynamodb:UntagResource
+                  - dynamodb:ListTagsOfResource
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/preview-pr-*'
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/pulse-demo-*'
+              - Sid: StackRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/preview-pr-*'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pulse-demo-*'
+              - Sid: PassRoleToAppRunnerOnly
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/preview-pr-*'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pulse-demo-*'
+                Condition:
+                  StringEquals:
+                    'iam:PassedToService': [build.apprunner.amazonaws.com, tasks.apprunner.amazonaws.com]
+              - Sid: AppRunnerLogCleanup
+                Effect: Allow
+                Action: logs:DeleteLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/apprunner/preview-pr-*'
+              - Sid: DescribeLogGroups
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+
+Outputs:
+  DeployerRoleArn:
+    Value: !GetAtt DeployerRole.Arn
+    Description: Set as GitHub repo variable AWS_ROLE_ARN
+  ArtifactsBucketName:
+    Value: !Ref ArtifactsBucket
+    Description: Not used by the App Runner design (kept for compatibility)
+  EcrRepositoryUri:
+    Value: !GetAtt EcrRepository.RepositoryUri

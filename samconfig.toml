@@ -1,0 +1,11 @@
+version = 0.1
+
+[default.build.parameters]
+template_file = "infra/template.yaml"
+
+[default.deploy.parameters]
+template_file = "infra/template.yaml"
+stack_name = "pulse-demo"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+fail_on_empty_changeset = false

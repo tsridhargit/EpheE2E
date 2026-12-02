@@ -1,0 +1,80 @@
+name: Deploy main
+
+# Keeps the long-lived "pulse-demo" environment in sync with main.
+# This is the "already-deployed app" in the demo; PR previews are compared against it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  STACK: pulse-demo
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+defaults:
+  run:
+    working-directory: ${{ vars.WORKDIR || '.' }}
+
+jobs:
+  deploy:
+    runs-on: ${{ vars.RUNNER_MODE == 'cloud-workspace' && fromJSON(format('["cloud-workspace","{0}","{1}"]', github.repository, github.sha)) || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        if: vars.RUNNER_MODE != 'cloud-workspace'
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: vars.RUNNER_MODE != 'cloud-workspace'
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Unit tests
+        run: |
+          pip install -r requirements-dev.txt
+          pytest -q
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        id: img
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/pulse-demo:${{ github.sha }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        run: |
+          STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
+          if [ "$STATUS" = "ROLLBACK_COMPLETE" ]; then   # a failed first create cannot be updated; start clean
+            aws cloudformation delete-stack --stack-name "$STACK"
+            aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+          fi
+          aws cloudformation deploy \
+            --template-file infra/template.yaml \
+            --stack-name "$STACK" \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset \
+            --tags "Project=pulse-demo" "ephemeral=false" \
+            --parameter-overrides "EnvName=$STACK" "PrNumber=none" "GitSha=${{ github.sha }}" "ImageUri=${{ steps.img.outputs.image }}"
+
+      - name: Smoke test and publish URL
+        run: |
+          URL=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+                 --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          bash scripts/smoke_test.sh "$URL" "$STACK"
+          echo "### Live: $URL" >> "$GITHUB_STEP_SUMMARY"
