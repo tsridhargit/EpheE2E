@@ -6,4 +6,4 @@ while the main deployment keeps the old one.
 """
 
 APP_NAME = "Pulse"
-TAGLINE = "Hello from a preview environment! Created from the dashboard at 16:44:33 UTC."
+TAGLINE = "Hello from a preview environment! Created from the dashboard at 17:23:47 UTC."
