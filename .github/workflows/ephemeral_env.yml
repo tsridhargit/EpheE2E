@@ -21,23 +21,16 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
   AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
 
-# RUNNER_MODE=cloud-workspace -> Cloud Workspaces runner labels exactly as in the spec (CAP-2091).
-# Anything else (default)      -> GitHub-hosted ubuntu-latest + OIDC role (AWS_ROLE_ARN).
-defaults:
-  run:
-    working-directory: ${{ vars.WORKDIR || '.' }}
 
 jobs:
   deploy_preview:
     if: github.event.action != 'closed'
-    runs-on: ${{ vars.RUNNER_MODE == 'cloud-workspace' && fromJSON(format('["cloud-workspace","{0}","{1}"]', github.repository, github.event.pull_request.head.sha)) || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-        if: vars.RUNNER_MODE != 'cloud-workspace'
 
       - uses: aws-actions/configure-aws-credentials@v4
-        if: vars.RUNNER_MODE != 'cloud-workspace'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -111,11 +104,10 @@ jobs:
 
   cleanup_preview:
     if: github.event.action == 'closed'
-    runs-on: ${{ vars.RUNNER_MODE == 'cloud-workspace' && fromJSON(format('["cloud-workspace","{0}","{1}"]', github.repository, github.event.pull_request.head.sha)) || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
-        if: vars.RUNNER_MODE != 'cloud-workspace'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}

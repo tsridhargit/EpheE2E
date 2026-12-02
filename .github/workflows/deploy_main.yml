@@ -20,20 +20,15 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
   AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
 
-defaults:
-  run:
-    working-directory: ${{ vars.WORKDIR || '.' }}
 
 jobs:
   deploy:
-    runs-on: ${{ vars.RUNNER_MODE == 'cloud-workspace' && fromJSON(format('["cloud-workspace","{0}","{1}"]', github.repository, github.sha)) || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-        if: vars.RUNNER_MODE != 'cloud-workspace'
 
       - uses: aws-actions/configure-aws-credentials@v4
-        if: vars.RUNNER_MODE != 'cloud-workspace'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
