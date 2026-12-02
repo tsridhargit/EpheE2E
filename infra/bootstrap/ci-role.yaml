@@ -135,29 +135,45 @@ Resources:
                   - ecr:PutImage
                   - ecr:DescribeImages
                 Resource: !GetAtt EcrRepository.Arn
-              # App Runner resource-level scoping: services named preview-pr-* / pulse-demo, plus the
-              # account's autoscaling configurations that CreateService references by default.
-              - Sid: AppRunnerServices
+              # EC2 actions mostly cannot be scoped to a resource name, so they are limited to this region.
+              - Sid: Ec2ForPulseEnvironments
                 Effect: Allow
                 Action:
-                  - apprunner:CreateService
-                  - apprunner:DeleteService
-                  - apprunner:DescribeService
-                  - apprunner:UpdateService
-                  - apprunner:ListOperations
-                  - apprunner:TagResource
-                  - apprunner:UntagResource
-                  - apprunner:ListTagsForResource
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:apprunner:${AWS::Region}:${AWS::AccountId}:service/preview-pr-*/*'
-                  - !Sub 'arn:${AWS::Partition}:apprunner:${AWS::Region}:${AWS::AccountId}:service/pulse-demo/*'
-                  - !Sub 'arn:${AWS::Partition}:apprunner:${AWS::Region}:${AWS::AccountId}:autoscalingconfiguration/*'
-              - Sid: AppRunnerServiceLinkedRole
-                Effect: Allow
-                Action: iam:CreateServiceLinkedRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/apprunner.amazonaws.com/AWSServiceRoleForAppRunner'
+                  - ec2:RunInstances
+                  - ec2:TerminateInstances
+                  - ec2:CreateTags
+                  - ec2:DeleteTags
+                  - ec2:CreateLaunchTemplate
+                  - ec2:CreateLaunchTemplateVersion
+                  - ec2:DeleteLaunchTemplate
+                  - ec2:DeleteLaunchTemplateVersions
+                  - ec2:GetLaunchTemplateData
+                  - ec2:CreateSecurityGroup
+                  - ec2:DeleteSecurityGroup
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupIngress
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:Describe*
+                Resource: '*'
                 Condition:
-                  StringEquals: { 'iam:AWSServiceName': apprunner.amazonaws.com }
+                  StringEquals: { 'aws:RequestedRegion': !Ref 'AWS::Region' }
+              - Sid: ResolveAmiParameter
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/service/ami-amazon-linux-latest/*'
+              - Sid: InstanceProfiles
+                Effect: Allow
+                Action:
+                  - iam:CreateInstanceProfile
+                  - iam:DeleteInstanceProfile
+                  - iam:GetInstanceProfile
+                  - iam:AddRoleToInstanceProfile
+                  - iam:RemoveRoleFromInstanceProfile
+                  - iam:TagInstanceProfile
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/preview-pr-*'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/pulse-demo-*'
               - Sid: Tables
                 Effect: Allow
                 Action:
@@ -193,11 +209,6 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/preview-pr-*'
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pulse-demo-*'
-              - Sid: AppRunnerLogCleanup
-                Effect: Allow
-                Action: logs:DeleteLogGroup
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/apprunner/preview-pr-*'
               - Sid: DescribeLogGroups
                 Effect: Allow
                 Action: logs:DescribeLogGroups

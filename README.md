@@ -7,7 +7,7 @@ Using Claude Code*.
 
 ```
  devcontainer ──► Git repo ──► GitHub Actions ──► PR preview (stack preview-pr-<N>)
- (Claude Code)   app + infra    ephemeral_env.yml   own App Runner service + DynamoDB table
+ (Claude Code)   app + infra    ephemeral_env.yml   own EC2 instance + DynamoDB table
                  + workflows    deploy_main.yml  ──► main env (stack pulse-demo)
 ```
 
@@ -15,10 +15,9 @@ Using Claude Code*.
 
 | Resource | Purpose |
 |---|---|
-| App Runner service | Runs the container image; gives the environment a public HTTPS URL |
+| EC2 instance (t3.micro) + security group | Runs the container image; public URL `http://<ip>/` (port 80 only) |
 | DynamoDB table (on-demand) | Guestbook entries, one table per environment |
-| Instance IAM role | Least privilege: `PutItem`/`Query` on its own table only |
-| Access IAM role | Lets App Runner pull images from the one Pulse ECR repository only |
+| Instance IAM role | Least privilege: `PutItem`/`Query` on its own table, and pull from the one Pulse ECR repository |
 
 Shared, created once by the bootstrap: an ECR repository `pulse-demo` (one image tag per commit) and a
 GitHub OIDC deployer role that can only manage stacks named `preview-pr-*` / `pulse-demo`.
@@ -26,8 +25,9 @@ GitHub OIDC deployer role that can only manage stacks named `preview-pr-*` / `pu
 One CloudFormation stack = one environment. The same `infra/template.yaml` makes `pulse-demo` (main)
 and `preview-pr-<N>` (each PR). Deleting the stack removes everything.
 
-> Design note: the first version used Lambda + API Gateway. The demo AWS account's organization policies
-> block Lambda for the demo role, so compute moved to App Runner (the spec allows swapping resources).
+> Design note: the first versions used Lambda and then App Runner, but AWS reports the demo account as
+> "temporarily restricted" for those services, so compute is a small EC2 instance (the spec allows swapping
+> resources). Port 80 is open to `AllowedCidr` (default: everyone); narrow it in `infra/template.yaml` if needed.
 > The workflow shape and the preview/cleanup behavior are unchanged.
 
 ## Repo layout

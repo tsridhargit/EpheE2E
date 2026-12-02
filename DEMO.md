@@ -15,7 +15,7 @@ with its own database, and it disappears when we're done."
 
 | # | Do | Say / point at |
 |---|---|---|
-| 1 | Show the **main** tab | "One stack, `pulse-demo`: App Runner service + DynamoDB + two scoped IAM roles. All from `infra/template.yaml`." |
+| 1 | Show the **main** tab | "One stack, `pulse-demo`: EC2 instance + DynamoDB + two scoped IAM roles. All from `infra/template.yaml`." |
 | 2 | Edit `TAGLINE` in `src/pulse/branding.py`, push a new branch | "A one-line visible change." |
 | 3 | Open a PR | "That's all a developer does." |
 | 4 | Show **Actions**: tests, image build, deploy, smoke test | "It tests, builds the PR's image, deploys a brand-new stack named after the PR, then smoke-tests the live URL." |

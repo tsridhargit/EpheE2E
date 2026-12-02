@@ -18,6 +18,13 @@ req() { # method path [json] -> sets CODE, BODY; retries while a fresh API warms
 }
 check() { if [ "$1" = "ok" ]; then echo "PASS $2"; else echo "FAIL $2 :: ${3:-}"; exit 1; fi; }
 
+# A new EC2 environment needs 1-3 minutes (boot, install Docker, pull the image): wait up to 6 minutes.
+echo "Waiting for $BASE to come up..."
+for i in $(seq 1 72); do
+  c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$BASE/api/health" || true)
+  [ "$c" = 200 ] && break; sleep 5
+done
+
 req GET /api/health
 [ "$CODE" = 200 ] && [[ "$BODY" == *'"status": "ok"'* ]] && r=ok || r=bad
 check $r "health endpoint" "$CODE $BODY"

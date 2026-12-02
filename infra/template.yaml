@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Pulse demo app on AWS App Runner. One stack = one complete, isolated environment
-  (App Runner service + DynamoDB table + two least-privilege IAM roles). The same template
-  is deployed as "pulse-demo" (main) and as "preview-pr-<N>" for every pull request.
-  Plain CloudFormation: no SAM CLI and no Lambda.
+  Pulse demo app on a small EC2 instance running the container image. One stack = one complete,
+  isolated environment (EC2 + security group + DynamoDB table + one least-privilege IAM role).
+  The same template is deployed as "pulse-demo" (main) and as "preview-pr-<N>" for every pull request.
+  Plain CloudFormation; no Lambda, no App Runner, no SAM.
 
 Parameters:
   EnvName:
@@ -24,7 +24,17 @@ Parameters:
   EcrRepositoryName:
     Type: String
     Default: pulse-demo
-    Description: ECR repository the image is pulled from (access is limited to this repository).
+    Description: ECR repository the instance may pull from (access is limited to this repository).
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: Who may open the app on port 80. Narrow this (e.g. your office CIDR) to restrict access.
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
 
 Resources:
   # --- Data: per-environment table, deleted together with the stack -------------
@@ -44,7 +54,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
 
-  # --- Role the running app uses: only this stack's table -----------------------
+  # --- Least-privilege role for the instance: own table + pull from the Pulse repo only
   InstanceRole:
     Type: AWS::IAM::Role
     Properties:
@@ -52,7 +62,7 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: { Service: tasks.apprunner.amazonaws.com }
+            Principal: { Service: ec2.amazonaws.com }
             Action: sts:AssumeRole
       Policies:
         - PolicyName: pulse-least-privilege
@@ -63,70 +73,77 @@ Resources:
                 Effect: Allow
                 Action: [dynamodb:PutItem, dynamodb:Query]
                 Resource: !GetAtt EntriesTable.Arn
-
-  # --- Role App Runner uses to pull the image: only the Pulse ECR repository ----
-  AccessRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal: { Service: build.apprunner.amazonaws.com }
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: pull-pulse-image-only
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
+              - Sid: EcrLogin
+                Effect: Allow
                 Action: ecr:GetAuthorizationToken
                 Resource: '*'
-              - Effect: Allow
+              - Sid: PullPulseImageOnly
+                Effect: Allow
                 Action:
                   - ecr:BatchCheckLayerAvailability
                   - ecr:GetDownloadUrlForLayer
                   - ecr:BatchGetImage
-                  - ecr:DescribeImages
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${EcrRepositoryName}'
 
-  # --- The app --------------------------------------------------------------------
-  Service:
-    Type: AWS::AppRunner::Service
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
     Properties:
-      ServiceName: !Ref AWS::StackName
-      SourceConfiguration:
-        AutoDeploymentsEnabled: false
-        AuthenticationConfiguration:
-          AccessRoleArn: !GetAtt AccessRole.Arn
-        ImageRepository:
-          ImageRepositoryType: ECR
-          ImageIdentifier: !Ref ImageUri
-          ImageConfiguration:
-            Port: '8080'
-            RuntimeEnvironmentVariables:
-              - { Name: TABLE_NAME, Value: !Ref EntriesTable }
-              - { Name: PULSE_REGION, Value: !Ref 'AWS::Region' }
-              - { Name: ENV_NAME, Value: !Ref EnvName }
-              - { Name: PR_NUMBER, Value: !Ref PrNumber }
-              - { Name: GIT_SHA, Value: !Ref GitSha }
-      InstanceConfiguration:
-        Cpu: '256'
-        Memory: '512'
-        InstanceRoleArn: !GetAtt InstanceRole.Arn
-      HealthCheckConfiguration:
-        Protocol: HTTP
-        Path: /api/health
-        Interval: 10
-        Timeout: 5
-        HealthyThreshold: 1
-        UnhealthyThreshold: 5
+      Roles: [!Ref InstanceRole]
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub 'Pulse ${AWS::StackName}: HTTP only'
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref AllowedCidr }
+
+  # A new launch-template version is created whenever the image/config changes, which makes
+  # CloudFormation replace the instance, so a redeploy always runs the new image.
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub '${AWS::StackName}-lt'
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Arn: !GetAtt InstanceProfile.Arn
+        SecurityGroupIds: [!GetAtt SecurityGroup.GroupId]
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required            # IMDSv2 only
+          HttpPutResponseHopLimit: 2      # lets the container reach the instance role credentials
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - { Key: Name, Value: !Ref AWS::StackName }
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -eux
+            exec > >(tee /var/log/pulse-userdata.log) 2>&1
+            dnf install -y docker
+            systemctl enable --now docker
+            IMAGE='${ImageUri}'
+            REGISTRY=$(echo "$IMAGE" | cut -d/ -f1)
+            aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin "$REGISTRY"
+            docker pull "$IMAGE"
+            docker run -d --name pulse --restart always -p 80:8080 \
+              -e TABLE_NAME=${EntriesTable} -e PULSE_REGION=${AWS::Region} \
+              -e ENV_NAME=${EnvName} -e PR_NUMBER=${PrNumber} -e GIT_SHA=${GitSha} "$IMAGE"
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
 
 Outputs:
   ApiUrl:
-    Description: Public HTTPS URL of this environment
-    Value: !Sub 'https://${Service.ServiceUrl}/'
+    Description: URL of this environment (HTTP, port 80; ready 1-2 minutes after the instance starts)
+    Value: !Sub 'http://${Instance.PublicIp}/'
   TableName:
     Value: !Ref EntriesTable
-  ServiceArn:
-    Value: !GetAtt Service.ServiceArn
+  InstanceId:
+    Value: !Ref Instance
