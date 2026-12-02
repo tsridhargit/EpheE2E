@@ -18,6 +18,16 @@ req() { # method path [json] -> sets CODE, BODY; retries while a fresh API warms
 }
 check() { if [ "$1" = "ok" ]; then echo "PASS $2"; else echo "FAIL $2 :: ${3:-}"; exit 1; fi; }
 
+# On GitHub-hosted runners the shared security group does not allow inbound traffic, so we cannot call
+# the app from there. Verify the instance booted instead; the full HTTP checks run from a laptop.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  IID=$(aws cloudformation describe-stacks --stack-name "${EXPECT_ENV:?stack name required}" \
+        --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text)
+  echo "CI mode: waiting for instance $IID to pass status checks (HTTP checks run from your laptop)"
+  aws ec2 wait instance-status-ok --instance-ids "$IID" && echo "PASS instance $IID is healthy" && exit 0
+  echo "FAIL instance did not become healthy"; exit 1
+fi
+
 # A new EC2 environment needs 1-3 minutes (boot, install Docker, pull the image): wait up to 6 minutes.
 echo "Waiting for $BASE to come up..."
 for i in $(seq 1 72); do

@@ -15,7 +15,7 @@ Using Claude Code*.
 
 | Resource | Purpose |
 |---|---|
-| EC2 instance (t3.micro) + security group | Runs the container image; public URL `http://<ip>/` (port 80 only) |
+| EC2 instance (t3.xlarge, existing subnet and security group) | Runs the container image; public URL `http://<ip>:48080/` (shared, pre-approved security group) |
 | DynamoDB table (on-demand) | Guestbook entries, one table per environment |
 | Instance IAM role | Least privilege: `PutItem`/`Query` on its own table, and pull from the one Pulse ECR repository |
 
@@ -27,7 +27,8 @@ and `preview-pr-<N>` (each PR). Deleting the stack removes everything.
 
 > Design note: the first versions used Lambda and then App Runner, but AWS reports the demo account as
 > "temporarily restricted" for those services, so compute is a small EC2 instance (the spec allows swapping
-> resources). Port 80 is open to `AllowedCidr` (default: everyone); narrow it in `infra/template.yaml` if needed.
+> resources). The AWS org SCP requires Owner/Project/Application/Environment tags and existing networking, so the
+> template reuses the account's subnet, security group and AMI; only IPs allowed on port 48080 can open the app.
 > The workflow shape and the preview/cleanup behavior are unchanged.
 
 ## Repo layout

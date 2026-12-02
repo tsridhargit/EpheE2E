@@ -71,6 +71,8 @@ URL=$(aws cloudformation describe-stacks --stack-name "$STACK" \
       --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
 echo "Pulse is live: $URL"
 echo "$URL" > ".last-url-$STACK"
+echo "Running the full smoke test from this laptop (waits up to 6 min for the app to come up)..."
+bash scripts/smoke_test.sh "$URL" "$STACK" || echo "WARNING: smoke test from this laptop failed. If it timed out, your current IP may not be allowed by the shared security group on port 48080."
 
 step "7. Update the portal menu on EC2 ($EC2_IP)"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "../deploy/aws/update-portal.ps1" \

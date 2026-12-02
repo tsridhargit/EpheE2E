@@ -1,9 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   Pulse demo app on a small EC2 instance running the container image. One stack = one complete,
-  isolated environment (EC2 + security group + DynamoDB table + one least-privilege IAM role).
-  The same template is deployed as "pulse-demo" (main) and as "preview-pr-<N>" for every pull request.
-  Plain CloudFormation; no Lambda, no App Runner, no SAM.
+  isolated environment (EC2 + DynamoDB table + one least-privilege IAM role). The same template is
+  deployed as "pulse-demo" (main) and as "preview-pr-<N>" for every pull request.
+  Defaults mirror what this AWS account's SCP is known to allow (existing VPC/subnet and
+  security group, approved AMI and instance type, mandatory Owner/Project/Application/Environment tags).
 
 Parameters:
   EnvName:
@@ -25,16 +26,34 @@ Parameters:
     Type: String
     Default: pulse-demo
     Description: ECR repository the instance may pull from (access is limited to this repository).
-  AllowedCidr:
+  SubnetId:
     Type: String
-    Default: 0.0.0.0/0
-    Description: Who may open the app on port 80. Narrow this (e.g. your office CIDR) to restrict access.
+    Default: subnet-0d658b228f70b596d
+    Description: Existing public subnet (the SCP forbids creating networking).
+  SecurityGroupId:
+    Type: String
+    Default: sg-020a506cc4bbd00aa
+    Description: Existing pre-approved security group. It must allow inbound TCP 48080 from whoever should open the app.
+  AmiId:
+    Type: String
+    Default: ami-01481a7b1ddc0daa9
+    Description: Amazon Linux 2023 AMI known to launch under this account's SCP.
   InstanceType:
     Type: String
-    Default: t3.micro
-  AmiId:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Default: t3.xlarge
+    Description: Same type as the existing demo instance (known to be allowed). Try t3.small/medium to save cost.
+  OwnerTag:
+    Type: String
+    Default: sthota@altimetrik.com
+  ApplicationTag:
+    Type: String
+    Default: ShopDemo
+  EnvironmentTag:
+    Type: String
+    Default: Development
+  ProjectTag:
+    Type: String
+    Default: ShopDemo-Observability
 
 Resources:
   # --- Data: per-environment table, deleted together with the stack -------------
@@ -53,6 +72,12 @@ Resources:
         - { AttributeName: sk, KeyType: RANGE }
       SSESpecification:
         SSEEnabled: true
+      Tags:
+        - { Key: Owner, Value: !Ref OwnerTag }
+        - { Key: Application, Value: !Ref ApplicationTag }
+        - { Key: Environment, Value: !Ref EnvironmentTag }
+        - { Key: Project, Value: !Ref ProjectTag }
+        - { Key: Name, Value: !Ref 'AWS::StackName' }
 
   # --- Least-privilege role for the instance: own table + pull from the Pulse repo only
   InstanceRole:
@@ -84,18 +109,16 @@ Resources:
                   - ecr:GetDownloadUrlForLayer
                   - ecr:BatchGetImage
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${EcrRepositoryName}'
+      Tags:
+        - { Key: Owner, Value: !Ref OwnerTag }
+        - { Key: Application, Value: !Ref ApplicationTag }
+        - { Key: Environment, Value: !Ref EnvironmentTag }
+        - { Key: Project, Value: !Ref ProjectTag }
 
   InstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
       Roles: [!Ref InstanceRole]
-
-  SecurityGroup:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: !Sub 'Pulse ${AWS::StackName}: HTTP only'
-      SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref AllowedCidr }
 
   # A new launch-template version is created whenever the image/config changes, which makes
   # CloudFormation replace the instance, so a redeploy always runs the new image.
@@ -103,12 +126,26 @@ Resources:
     Type: AWS::EC2::LaunchTemplate
     Properties:
       LaunchTemplateName: !Sub '${AWS::StackName}-lt'
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags:
+            - { Key: Owner, Value: !Ref OwnerTag }
+            - { Key: Application, Value: !Ref ApplicationTag }
+            - { Key: Environment, Value: !Ref EnvironmentTag }
+            - { Key: Project, Value: !Ref ProjectTag }
       LaunchTemplateData:
         ImageId: !Ref AmiId
         InstanceType: !Ref InstanceType
         IamInstanceProfile:
           Arn: !GetAtt InstanceProfile.Arn
-        SecurityGroupIds: [!GetAtt SecurityGroup.GroupId]
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            SubnetId: !Ref SubnetId
+            Groups: [!Ref SecurityGroupId]
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
         MetadataOptions:
           HttpEndpoint: enabled
           HttpTokens: required            # IMDSv2 only
@@ -116,7 +153,18 @@ Resources:
         TagSpecifications:
           - ResourceType: instance
             Tags:
-              - { Key: Name, Value: !Ref AWS::StackName }
+              - { Key: Owner, Value: !Ref OwnerTag }
+              - { Key: Application, Value: !Ref ApplicationTag }
+              - { Key: Environment, Value: !Ref EnvironmentTag }
+              - { Key: Project, Value: !Ref ProjectTag }
+              - { Key: Name, Value: !Ref 'AWS::StackName' }
+          - ResourceType: volume
+            Tags:
+              - { Key: Owner, Value: !Ref OwnerTag }
+              - { Key: Application, Value: !Ref ApplicationTag }
+              - { Key: Environment, Value: !Ref EnvironmentTag }
+              - { Key: Project, Value: !Ref ProjectTag }
+              - { Key: Name, Value: !Sub '${AWS::StackName}-root-volume' }
         UserData:
           Fn::Base64: !Sub |
             #!/bin/bash
@@ -128,7 +176,7 @@ Resources:
             REGISTRY=$(echo "$IMAGE" | cut -d/ -f1)
             aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin "$REGISTRY"
             docker pull "$IMAGE"
-            docker run -d --name pulse --restart always -p 80:8080 \
+            docker run -d --name pulse --restart always -p 48080:8080 \
               -e TABLE_NAME=${EntriesTable} -e PULSE_REGION=${AWS::Region} \
               -e ENV_NAME=${EnvName} -e PR_NUMBER=${PrNumber} -e GIT_SHA=${GitSha} "$IMAGE"
 
@@ -141,8 +189,8 @@ Resources:
 
 Outputs:
   ApiUrl:
-    Description: URL of this environment (HTTP, port 80; ready 1-2 minutes after the instance starts)
-    Value: !Sub 'http://${Instance.PublicIp}/'
+    Description: URL of this environment (port 48080, ready 1-3 minutes after the instance starts)
+    Value: !Sub 'http://${Instance.PublicIp}:48080/'
   TableName:
     Value: !Ref EntriesTable
   InstanceId:
