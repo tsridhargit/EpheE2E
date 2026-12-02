@@ -13,6 +13,10 @@ Parameters:
   GitSha:
     Type: String
     Default: local
+  GitHubRepo:
+    Type: String
+    Default: tsridhargit/EpheE2E
+    Description: owner/repo, used for pull request links on the environments dashboard
   ImageUri:
     Type: String
     Description: ECR image to run, e.g. 123456789012.dkr.ecr.eu-north-1.amazonaws.com/pulse-demo:<sha>
@@ -52,6 +56,14 @@ Resources:
                 Action: [dynamodb:PutItem, dynamodb:Query]
                 Resource: !GetAtt EntriesTable.Arn
               - Effect: Allow
+                Action: cloudformation:ListStacks
+                Resource: '*'
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/preview-pr-*/*'
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/pulse-demo/*'
+              - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${EnvName}-fn:*'
 
@@ -77,6 +89,7 @@ Resources:
           ENV_NAME: !Ref EnvName
           PR_NUMBER: !Ref PrNumber
           GIT_SHA: !Ref GitSha
+          GITHUB_REPO: !Ref GitHubRepo
           PORT: '8080'
           AWS_LWA_PORT: '8080'
           AWS_LWA_READINESS_CHECK_PATH: /api/health

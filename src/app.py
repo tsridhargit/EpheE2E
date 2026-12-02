@@ -9,6 +9,8 @@ import os
 from pulse import __version__
 from pulse.core import ValidationError, new_entry
 from pulse.store import DynamoStore, MemoryStore
+from pulse.envs import list_environments
+from pulse.envs_page import render_envs
 from pulse.web import render_index
 
 _store = None
@@ -67,6 +69,23 @@ def handler(event, context=None, store=None):
             "headers": {"content-type": "text/html; charset=utf-8", "cache-control": "no-store"},
             "body": render_index(info["env"], info["sha"], info["pr"]),
         }
+
+    if path == "/envs":
+        if method != "GET":
+            return _json(405, {"error": "method not allowed"})
+        return {
+            "statusCode": 200,
+            "headers": {"content-type": "text/html; charset=utf-8", "cache-control": "no-store"},
+            "body": render_envs(info["env"]),
+        }
+
+    if path == "/api/environments":
+        if method != "GET":
+            return _json(405, {"error": "method not allowed"})
+        try:
+            return _json(200, {"environments": list_environments()})
+        except Exception as exc:  # no AWS access (local run) or a permissions problem
+            return _json(200, {"environments": [], "note": f"CloudFormation not available: {type(exc).__name__}"})
 
     if path == "/api/health":
         return _json(200, {"status": "ok", "version": __version__, **info})

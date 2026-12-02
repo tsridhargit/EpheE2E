@@ -48,6 +48,7 @@ _PAGE = """<!doctype html>
   <span>stack: <code>__ENV__</code></span>
   <span>version: <code>__SHA__</code></span>
   __PR__
+  <span><a href="envs" style="color:inherit">All environments</a></span>
 </div>
 <main>
   <h1>__APP__</h1>

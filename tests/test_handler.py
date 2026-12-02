@@ -74,3 +74,18 @@ def test_unknown_route_404_and_method_405():
 
 def test_trailing_slash_is_tolerated():
     assert call("GET", "/api/health/")["statusCode"] == 200
+
+
+def test_environments_page_renders():
+    r = call("GET", "/envs")
+    assert r["statusCode"] == 200 and "Ephemeral environments" in r["body"] and "api/environments" in r["body"]
+
+
+def test_environments_api_degrades_without_aws(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("no creds")
+    monkeypatch.setattr(app, "list_environments", boom)
+    r = call("GET", "/api/environments")
+    assert r["statusCode"] == 200
+    body = json.loads(r["body"])
+    assert body["environments"] == [] and "not available" in body["note"]
