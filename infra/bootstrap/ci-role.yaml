@@ -195,7 +195,7 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pulse-demo-*'
                 Condition:
                   StringEquals:
-                    'iam:PassedToService': [build.apprunner.amazonaws.com, tasks.apprunner.amazonaws.com]
+                    'iam:PassedToService': [apprunner.amazonaws.com, build.apprunner.amazonaws.com, tasks.apprunner.amazonaws.com]
               - Sid: AppRunnerLogCleanup
                 Effect: Allow
                 Action: logs:DeleteLogGroup
