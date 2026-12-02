@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-REGION="${AWS_REGION:-us-east-1}"
+REGION="${AWS_REGION:-eu-north-1}"
 BRANCH="demo/change-$(date +%H%M%S)"
 STAMP="$(date '+%H:%M:%S')"
 say() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }

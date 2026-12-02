@@ -3,7 +3,7 @@
 #   ./scripts/teardown.sh          # preview stacks + pulse-demo
 #   ./scripts/teardown.sh --all    # ...and the bootstrap stack (OIDC role, artifacts bucket)
 set -euo pipefail
-REGION="${AWS_REGION:-us-east-1}"
+REGION="${AWS_REGION:-eu-north-1}"
 
 STACKS=$(aws cloudformation list-stacks --region "$REGION" \
   --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE UPDATE_ROLLBACK_COMPLETE ROLLBACK_COMPLETE \

@@ -1,68 +1,29 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Pulse demo app on a small EC2 instance running the container image. One stack = one complete,
-  isolated environment (EC2 + DynamoDB table + one least-privilege IAM role). The same template is
-  deployed as "pulse-demo" (main) and as "preview-pr-<N>" for every pull request.
-  Defaults mirror what this AWS account's SCP is known to allow (existing VPC/subnet and
-  security group, approved AMI and instance type, mandatory Owner/Project/Application/Environment tags).
+  Pulse demo app: one self-contained environment (Lambda container + HTTPS function URL + DynamoDB table).
+  The same template is deployed as "pulse-demo" (main) and "preview-pr-<N>" (one per pull request).
 
 Parameters:
   EnvName:
     Type: String
-    Default: pulse-demo
-    Description: Shown in the UI badge; normally equals the stack name.
+    Description: Stack/environment name, e.g. pulse-demo or preview-pr-42
   PrNumber:
     Type: String
     Default: none
-    Description: Pull request number, or "none" for the main deployment.
   GitSha:
     Type: String
     Default: local
-    Description: Commit being deployed.
   ImageUri:
     Type: String
-    Description: Full ECR image URI, e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com/pulse-demo:<sha>
-  EcrRepositoryName:
-    Type: String
-    Default: pulse-demo
-    Description: ECR repository the instance may pull from (access is limited to this repository).
-  SubnetId:
-    Type: String
-    Default: subnet-0d658b228f70b596d
-    Description: Existing public subnet (the SCP forbids creating networking).
-  SecurityGroupId:
-    Type: String
-    Default: sg-020a506cc4bbd00aa
-    Description: Existing pre-approved security group. It must allow inbound TCP 48080 from whoever should open the app.
-  AmiId:
-    Type: String
-    Default: ami-01481a7b1ddc0daa9
-    Description: Amazon Linux 2023 AMI known to launch under this account's SCP.
-  InstanceType:
-    Type: String
-    Default: t3.xlarge
-    Description: Same type as the existing demo instance (known to be allowed). Try t3.small/medium to save cost.
-  OwnerTag:
-    Type: String
-    Default: sthota@altimetrik.com
-  ApplicationTag:
-    Type: String
-    Default: ShopDemo
-  EnvironmentTag:
-    Type: String
-    Default: Development
-  ProjectTag:
-    Type: String
-    Default: ShopDemo-Observability
+    Description: ECR image to run, e.g. 123456789012.dkr.ecr.eu-north-1.amazonaws.com/pulse-demo:<sha>
 
 Resources:
-  # --- Data: per-environment table, deleted together with the stack -------------
   EntriesTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Properties:
-      TableName: !Sub '${AWS::StackName}-entries'
+      TableName: !Sub '${EnvName}-entries'
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - { AttributeName: pk, AttributeType: S }
@@ -70,128 +31,85 @@ Resources:
       KeySchema:
         - { AttributeName: pk, KeyType: HASH }
         - { AttributeName: sk, KeyType: RANGE }
-      SSESpecification:
-        SSEEnabled: true
       Tags:
-        - { Key: Owner, Value: !Ref OwnerTag }
-        - { Key: Application, Value: !Ref ApplicationTag }
-        - { Key: Environment, Value: !Ref EnvironmentTag }
-        - { Key: Project, Value: !Ref ProjectTag }
-        - { Key: Name, Value: !Ref 'AWS::StackName' }
+        - { Key: Project, Value: pulse-demo }
 
-  # --- Least-privilege role for the instance: own table + pull from the Pulse repo only
-  InstanceRole:
+  FunctionRole:
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: { Service: ec2.amazonaws.com }
+            Principal: { Service: lambda.amazonaws.com }
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: pulse-least-privilege
+        - PolicyName: own-table-and-logs
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: OwnTableOnly
-                Effect: Allow
+              - Effect: Allow
                 Action: [dynamodb:PutItem, dynamodb:Query]
                 Resource: !GetAtt EntriesTable.Arn
-              - Sid: EcrLogin
-                Effect: Allow
-                Action: ecr:GetAuthorizationToken
-                Resource: '*'
-              - Sid: PullPulseImageOnly
-                Effect: Allow
-                Action:
-                  - ecr:BatchCheckLayerAvailability
-                  - ecr:GetDownloadUrlForLayer
-                  - ecr:BatchGetImage
-                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${EcrRepositoryName}'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${EnvName}-fn:*'
+
+  FunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${EnvName}-fn'
+      RetentionInDays: 7
+
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: FunctionLogGroup
+    Properties:
+      FunctionName: !Sub '${EnvName}-fn'
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Role: !GetAtt FunctionRole.Arn
+      MemorySize: 256
+      Timeout: 15
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref EntriesTable
+          ENV_NAME: !Ref EnvName
+          PR_NUMBER: !Ref PrNumber
+          GIT_SHA: !Ref GitSha
+          PORT: '8080'
+          AWS_LWA_PORT: '8080'
+          AWS_LWA_READINESS_CHECK_PATH: /api/health
       Tags:
-        - { Key: Owner, Value: !Ref OwnerTag }
-        - { Key: Application, Value: !Ref ApplicationTag }
-        - { Key: Environment, Value: !Ref EnvironmentTag }
-        - { Key: Project, Value: !Ref ProjectTag }
+        - { Key: Project, Value: pulse-demo }
 
-  InstanceProfile:
-    Type: AWS::IAM::InstanceProfile
+  FunctionUrl:
+    Type: AWS::Lambda::Url
     Properties:
-      Roles: [!Ref InstanceRole]
+      TargetFunctionArn: !GetAtt Function.Arn
+      AuthType: NONE
 
-  # A new launch-template version is created whenever the image/config changes, which makes
-  # CloudFormation replace the instance, so a redeploy always runs the new image.
-  LaunchTemplate:
-    Type: AWS::EC2::LaunchTemplate
+  UrlInvokePermission:
+    Type: AWS::Lambda::Permission
     Properties:
-      LaunchTemplateName: !Sub '${AWS::StackName}-lt'
-      TagSpecifications:
-        - ResourceType: launch-template
-          Tags:
-            - { Key: Owner, Value: !Ref OwnerTag }
-            - { Key: Application, Value: !Ref ApplicationTag }
-            - { Key: Environment, Value: !Ref EnvironmentTag }
-            - { Key: Project, Value: !Ref ProjectTag }
-      LaunchTemplateData:
-        ImageId: !Ref AmiId
-        InstanceType: !Ref InstanceType
-        IamInstanceProfile:
-          Arn: !GetAtt InstanceProfile.Arn
-        NetworkInterfaces:
-          - DeviceIndex: 0
-            AssociatePublicIpAddress: true
-            SubnetId: !Ref SubnetId
-            Groups: [!Ref SecurityGroupId]
-        BlockDeviceMappings:
-          - DeviceName: /dev/xvda
-            Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
-        MetadataOptions:
-          HttpEndpoint: enabled
-          HttpTokens: required            # IMDSv2 only
-          HttpPutResponseHopLimit: 2      # lets the container reach the instance role credentials
-        TagSpecifications:
-          - ResourceType: instance
-            Tags:
-              - { Key: Owner, Value: !Ref OwnerTag }
-              - { Key: Application, Value: !Ref ApplicationTag }
-              - { Key: Environment, Value: !Ref EnvironmentTag }
-              - { Key: Project, Value: !Ref ProjectTag }
-              - { Key: Name, Value: !Ref 'AWS::StackName' }
-          - ResourceType: volume
-            Tags:
-              - { Key: Owner, Value: !Ref OwnerTag }
-              - { Key: Application, Value: !Ref ApplicationTag }
-              - { Key: Environment, Value: !Ref EnvironmentTag }
-              - { Key: Project, Value: !Ref ProjectTag }
-              - { Key: Name, Value: !Sub '${AWS::StackName}-root-volume' }
-        UserData:
-          Fn::Base64: !Sub |
-            #!/bin/bash
-            set -eux
-            exec > >(tee /var/log/pulse-userdata.log) 2>&1
-            dnf install -y docker
-            systemctl enable --now docker
-            IMAGE='${ImageUri}'
-            REGISTRY=$(echo "$IMAGE" | cut -d/ -f1)
-            aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin "$REGISTRY"
-            docker pull "$IMAGE"
-            docker run -d --name pulse --restart always -p 48080:8080 \
-              -e TABLE_NAME=${EntriesTable} -e PULSE_REGION=${AWS::Region} \
-              -e ENV_NAME=${EnvName} -e PR_NUMBER=${PrNumber} -e GIT_SHA=${GitSha} "$IMAGE"
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
 
-  Instance:
-    Type: AWS::EC2::Instance
+  InvokePermission:
+    Type: AWS::Lambda::Permission
     Properties:
-      LaunchTemplate:
-        LaunchTemplateId: !Ref LaunchTemplate
-        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
 
 Outputs:
   ApiUrl:
-    Description: URL of this environment (port 48080, ready 1-3 minutes after the instance starts)
-    Value: !Sub 'http://${Instance.PublicIp}:48080/'
+    Description: Public HTTPS URL of this environment
+    Value: !GetAtt FunctionUrl.FunctionUrl
   TableName:
     Value: !Ref EntriesTable
-  InstanceId:
-    Value: !Ref Instance
+  FunctionName:
+    Value: !Ref Function

@@ -1,6 +1,6 @@
 name: Ephemeral PR Environment
 
-# Every PR gets its own isolated stack (preview-pr-<N>) running the PR's code on AWS App Runner,
+# Every PR gets its own isolated stack (preview-pr-<N>) running the PR's code on AWS Lambda,
 # with a bot comment linking to it. Closing or merging the PR deletes the stack.
 on:
   pull_request:
@@ -18,8 +18,8 @@ concurrency:
 
 env:
   STACK: preview-pr-${{ github.event.pull_request.number }}
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
+  AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
 
 
 jobs:
@@ -50,7 +50,7 @@ jobs:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           IMAGE="$REGISTRY/pulse-demo:${{ github.event.pull_request.head.sha }}"
-          docker build -t "$IMAGE" .
+          docker build --provenance=false -t "$IMAGE" .
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
@@ -116,11 +116,7 @@ jobs:
         run: |
           aws cloudformation delete-stack --stack-name "$STACK"
           aws cloudformation wait stack-delete-complete --stack-name "$STACK"
-          # App Runner leaves its log groups behind; remove them so nothing is orphaned.
-          for g in $(aws logs describe-log-groups --log-group-name-prefix "/aws/apprunner/$STACK/" \
-                      --query 'logGroups[].logGroupName' --output text); do
-            aws logs delete-log-group --log-group-name "$g" || true
-          done
+          aws logs delete-log-group --log-group-name "/aws/lambda/$STACK-fn" 2>/dev/null || true
 
       - name: Update PR comment
         uses: actions/github-script@v7

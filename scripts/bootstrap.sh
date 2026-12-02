@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # One-time setup of the AWS demo account for GitHub -> AWS deploys (OIDC, no stored keys).
 #
-#   AWS_PROFILE=demo AWS_REGION=us-east-1 ./scripts/bootstrap.sh <github-org-or-user> <repo-name>
+#   AWS_PROFILE=demo AWS_REGION=eu-north-1 ./scripts/bootstrap.sh <github-org-or-user> <repo-name>
 #
 # Optionally sets the GitHub repo variables for you if `gh` is logged in and SET_GH_VARS=1.
 set -euo pipefail
 
 ORG="${1:?usage: bootstrap.sh <github-org> <repo>}"
 REPO="${2:?usage: bootstrap.sh <github-org> <repo>}"
-REGION="${AWS_REGION:-us-east-1}"
+REGION="${AWS_REGION:-eu-north-1}"
 STACK="pulse-demo-bootstrap"
 cd "$(dirname "$0")/.."
 

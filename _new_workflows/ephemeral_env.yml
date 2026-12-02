@@ -1,0 +1,134 @@
+name: Ephemeral PR Environment
+
+# Every PR gets its own isolated stack (preview-pr-<N>) running the PR's code on AWS Lambda,
+# with a bot comment linking to it. Closing or merging the PR deletes the stack.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  id-token: write       # OIDC -> AWS (github.com runners)
+  contents: read
+  pull-requests: write  # sticky preview comment
+
+# One deploy/cleanup at a time per PR; never cancel a half-finished CloudFormation update.
+concurrency:
+  group: preview-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  STACK: preview-pr-${{ github.event.pull_request.number }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
+  AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
+
+
+jobs:
+  deploy_preview:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Unit tests
+        run: |
+          pip install -r requirements-dev.txt
+          pytest -q
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image (tagged with the commit)
+        id: img
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/pulse-demo:${{ github.event.pull_request.head.sha }}"
+          docker build --provenance=false -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy preview stack
+        run: |
+          STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
+          if [ "$STATUS" = "ROLLBACK_COMPLETE" ]; then   # a failed first create cannot be updated; start clean
+            aws cloudformation delete-stack --stack-name "$STACK"
+            aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+          fi
+          aws cloudformation deploy \
+            --template-file infra/template.yaml \
+            --stack-name "$STACK" \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset \
+            --tags "Project=pulse-demo" "ephemeral=true" "pr=${{ github.event.pull_request.number }}" \
+            --parameter-overrides \
+              "EnvName=$STACK" \
+              "PrNumber=${{ github.event.pull_request.number }}" \
+              "GitSha=${{ github.event.pull_request.head.sha }}" \
+              "ImageUri=${{ steps.img.outputs.image }}"
+
+      - name: Resolve preview URL
+        id: url
+        run: |
+          URL=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+                 --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test the deployed preview
+        run: bash scripts/smoke_test.sh "${{ steps.url.outputs.url }}" "$STACK"
+
+      - name: Comment preview link on the PR
+        uses: actions/github-script@v7
+        env:
+          PREVIEW_URL: ${{ steps.url.outputs.url }}
+        with:
+          script: |
+            const marker = '<!-- ephemeral-env -->';
+            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            const body = `${marker}\n### 🚀 Preview environment ready\n\n` +
+              `| | |\n|---|---|\n| **URL** | ${process.env.PREVIEW_URL} |\n` +
+              `| **Stack** | \`${process.env.STACK}\` |\n| **Commit** | \`${sha}\` |\n\n` +
+              `Isolated copy of the app with its own database. Deleted automatically when this PR is closed or merged.`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const mine = comments.find(c => c.body && c.body.includes(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+  cleanup_preview:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Delete preview stack
+        run: |
+          aws cloudformation delete-stack --stack-name "$STACK"
+          aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+          aws logs delete-log-group --log-group-name "/aws/lambda/$STACK-fn" 2>/dev/null || true
+
+      - name: Update PR comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- ephemeral-env -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const merged = context.payload.pull_request.merged;
+            const body = `${marker}\n### 🧹 Preview environment deleted\n\n` +
+              `Stack \`${process.env.STACK}\` was removed because the PR was ${merged ? 'merged' : 'closed'}.`;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const mine = comments.find(c => c.body && c.body.includes(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });

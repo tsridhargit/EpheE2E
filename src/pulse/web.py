@@ -74,10 +74,10 @@ document.getElementById('f').addEventListener('submit', async ev => {
   const btn = document.getElementById('go'); btn.disabled = true;
   try {
     const r = await fetch('api/entries', { method:'POST', headers:{'content-type':'application/json'},
-      body: JSON.stringify({ name: name.value, message: message.value }) });
+      body: JSON.stringify({ name: document.getElementById('name').value, message: document.getElementById('message').value }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Something went wrong');
-    message.value = ''; await load();
+    document.getElementById('message').value = ''; await load();
   } catch (e) { err.textContent = e.message; }
   btn.disabled = false;
 });

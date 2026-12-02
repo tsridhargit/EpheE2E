@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command: logins -> AWS account bootstrap -> push to GitHub -> GitHub Actions builds the image and
-# deploys Pulse on AWS App Runner -> update the portal menu link on the EC2 box.
+# deploys Pulse on AWS Lambda -> (optional) point the portal menu at it.
 # No Docker, SAM or Python needed on this laptop: the build runs in GitHub Actions.
 #
 # Run from Git Bash:   ./scripts/run-all.sh
@@ -10,8 +10,8 @@ cd "$(dirname "$0")/.."
 
 GH_OWNER="${GH_OWNER:-tsridhargit}"
 GH_REPO="${GH_REPO:-EpheE2E}"
-export AWS_PROFILE="${AWS_PROFILE:-demo}"
-export AWS_REGION="${AWS_REGION:-us-east-1}" AWS_DEFAULT_REGION="${AWS_REGION:-us-east-1}"
+export AWS_PROFILE="${AWS_PROFILE:-turas}"
+export AWS_REGION="${AWS_REGION:-eu-north-1}" AWS_DEFAULT_REGION="${AWS_REGION:-eu-north-1}"
 EC2_IP="${EC2_IP:-52.23.223.23}"
 STACK="pulse-demo"
 step() { printf '\n\033[1;36m=== %s\033[0m\n' "$*"; }
@@ -23,7 +23,7 @@ for f in .github/workflows/ephemeral_env.yml .github/workflows/deploy_main.yml .
   [ -f "$f" ] || die "$f is missing. Copy the workflow files into place first."
 done
 grep -q "amazon-ecr-login" .github/workflows/deploy_main.yml .github/workflows/ephemeral_env.yml \
-  || die "The workflow files are the OLD (Lambda) version. Replace them with the new ones I sent (App Runner version)."
+  || die "The workflow files are the OLD (old version. Replace them with the new ones I sent (Lambda version)."
 
 step "1. GitHub login"
 gh auth status >/dev/null 2>&1 || gh auth login
@@ -48,11 +48,11 @@ fi
 step "5. Push to GitHub (main)"
 [ -d .git ] || git init -b main
 git remote get-url origin >/dev/null 2>&1 || git remote add origin "https://github.com/$GH_OWNER/$GH_REPO.git"
-git add -A && { git diff --cached --quiet || git commit -m "Pulse ephemeral environments demo (App Runner)"; }
+git add -A && { git diff --cached --quiet || git commit -m "Pulse ephemeral environments demo (Lambda)"; }
 git branch -M main
 git push -u origin main || die "Push failed (repo may already have commits). Run: git pull --rebase origin main --allow-unrelated-histories, then re-run."
 
-step "6. GitHub Actions: build image + deploy to App Runner (about 5-8 minutes)"
+step "6. GitHub Actions: build image + deploy to Lambda (about 5-8 minutes)"
 SHA=$(git rev-parse HEAD); RUN=""
 for _ in $(seq 1 12); do
   RUN=$(gh run list --repo "$GH_OWNER/$GH_REPO" --workflow deploy_main.yml --branch main \
@@ -74,8 +74,12 @@ echo "$URL" > ".last-url-$STACK"
 echo "Running the full smoke test from this laptop (waits up to 6 min for the app to come up)..."
 bash scripts/smoke_test.sh "$URL" "$STACK" || echo "WARNING: smoke test from this laptop failed. If it timed out, your current IP may not be allowed by the shared security group on port 48080."
 
-step "7. Update the portal menu on EC2 ($EC2_IP)"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "../deploy/aws/update-portal.ps1" \
-  -EphemeralUrl "$URL" -PublicIp "$EC2_IP"
+step "7. Point the portal menu at this URL (optional)"
+if [ "${UPDATE_PORTAL:-0}" = "1" ]; then
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "../deploy/aws/update-portal.ps1" -EphemeralUrl "$URL" -PublicIp "$EC2_IP"
+else
+  echo "Skipped. To point the portal menu at this URL later:"
+  echo "  powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./deploy/aws/update-portal.ps1 -EphemeralUrl \"$URL\""
+fi
 
-printf '\n\033[1;32mDONE\033[0m\n  Pulse (main): %s\n  Portal menu:  http://%s:48080/iso-sre  -> first item "Ephemeral Environments"\n  Live demo:    ./scripts/demo.sh\n' "$URL" "$EC2_IP"
+printf '\n\033[1;32mDONE\033[0m\n  Pulse (main): %s\n  Live demo:    ./scripts/demo.sh\n' "$URL"

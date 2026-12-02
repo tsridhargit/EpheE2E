@@ -17,8 +17,8 @@ concurrency:
 
 env:
   STACK: pulse-demo
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
+  AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
 
 
 jobs:
@@ -48,7 +48,7 @@ jobs:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           IMAGE="$REGISTRY/pulse-demo:${{ github.sha }}"
-          docker build -t "$IMAGE" .
+          docker build --provenance=false -t "$IMAGE" .
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 

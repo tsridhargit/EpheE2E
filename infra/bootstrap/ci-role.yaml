@@ -39,7 +39,7 @@ Resources:
       Url: https://token.actions.githubusercontent.com
       ClientIdList: [sts.amazonaws.com]
 
-  # Kept from the first version of this stack (unused by the App Runner design).
+  # Kept from the first version of this stack (unused).
   ArtifactsBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -68,6 +68,13 @@ Resources:
           {"rules":[{"rulePriority":1,"description":"keep the newest 30 images",
           "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
           "action":{"type":"expire"}}]}
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LambdaPull
+            Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
       Tags:
         - { Key: Project, Value: pulse-demo }
 
@@ -135,35 +142,39 @@ Resources:
                   - ecr:PutImage
                   - ecr:DescribeImages
                 Resource: !GetAtt EcrRepository.Arn
-              # EC2 actions mostly cannot be scoped to a resource name, so they are limited to this region.
-              - Sid: Ec2ForPulseEnvironments
+              - Sid: LambdaFunctions
                 Effect: Allow
                 Action:
-                  - ec2:RunInstances
-                  - ec2:TerminateInstances
-                  - ec2:CreateTags
-                  - ec2:DeleteTags
-                  - ec2:CreateLaunchTemplate
-                  - ec2:CreateLaunchTemplateVersion
-                  - ec2:DeleteLaunchTemplate
-                  - ec2:DeleteLaunchTemplateVersions
-                  - ec2:GetLaunchTemplateData
-                  - ec2:Describe*
-                Resource: '*'
-                Condition:
-                  StringEquals: { 'aws:RequestedRegion': !Ref 'AWS::Region' }
-              - Sid: InstanceProfiles
-                Effect: Allow
-                Action:
-                  - iam:CreateInstanceProfile
-                  - iam:DeleteInstanceProfile
-                  - iam:GetInstanceProfile
-                  - iam:AddRoleToInstanceProfile
-                  - iam:RemoveRoleFromInstanceProfile
-                  - iam:TagInstanceProfile
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:GetFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:CreateFunctionUrlConfig
+                  - lambda:DeleteFunctionUrlConfig
+                  - lambda:GetFunctionUrlConfig
+                  - lambda:UpdateFunctionUrlConfig
+                  - lambda:AddPermission
+                  - lambda:RemovePermission
+                  - lambda:GetPolicy
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:ListTags
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/preview-pr-*'
-                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/pulse-demo-*'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:preview-pr-*'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:pulse-demo-*'
+              - Sid: LambdaLogGroups
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:DeleteLogGroup
+                  - logs:PutRetentionPolicy
+                  - logs:TagResource
+                  - logs:ListTagsForResource
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/preview-pr-*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/pulse-demo-*'
               - Sid: Tables
                 Effect: Allow
                 Action:
@@ -193,7 +204,7 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/preview-pr-*'
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pulse-demo-*'
-              - Sid: PassStackRolesOnly  # limited to this app's own roles; their trust policies only allow App Runner
+              - Sid: PassStackRolesOnly  # limited to this app's own roles; their trust policies only allow Lambda
                 Effect: Allow
                 Action: iam:PassRole
                 Resource:
@@ -210,6 +221,6 @@ Outputs:
     Description: Set as GitHub repo variable AWS_ROLE_ARN
   ArtifactsBucketName:
     Value: !Ref ArtifactsBucket
-    Description: Not used by the App Runner design (kept for compatibility)
+    Description: Unused (kept for compatibility)
   EcrRepositoryUri:
     Value: !GetAtt EcrRepository.RepositoryUri
