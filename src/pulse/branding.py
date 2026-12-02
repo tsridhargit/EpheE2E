@@ -6,4 +6,4 @@ while the main deployment keeps the old one.
 """
 
 APP_NAME = "Pulse"
-TAGLINE = "Leave a note. Every pull request gets its own copy of this app."
+TAGLINE = "Hello from a preview environment! Created from the dashboard at 16:41:09 UTC."
