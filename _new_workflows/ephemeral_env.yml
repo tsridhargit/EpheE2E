@@ -160,7 +160,8 @@ jobs:
 
   cleanup_preview:
     needs: meta
-    if: github.event.action == 'closed'
+    # a real "closed" event, or the dashboard started this run for a PR that is already closed
+    if: github.event.action == 'closed' || (github.event_name == 'workflow_dispatch' && needs.meta.outputs.open != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -184,7 +185,7 @@ jobs:
             const marker = '<!-- ephemeral-env -->';
             const { owner, repo } = context.repo;
             const issue_number = Number(process.env.PR_NUMBER);
-            const merged = context.payload.pull_request.merged;
+            const merged = context.payload.pull_request?.merged === true;
             const body = `${marker}\n### 🧹 Preview environment deleted\n\n` +
               `Stack \`${process.env.STACK}\` was removed because the PR was ${merged ? 'merged' : 'closed'}.`;
             const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
