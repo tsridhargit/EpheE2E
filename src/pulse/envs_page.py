@@ -103,7 +103,7 @@ function row(e) {
   const links = [];
   if (e.url) links.push(`<a href="${esc(e.url)}" target="_blank" rel="noreferrer">Open app ↗</a>`);
   if (e.pr_url) links.push(`<a href="${esc(e.pr_url)}" target="_blank" rel="noreferrer">Pull request #${esc(e.pr)} ↗</a>`);
-  if (CTL && e.kind === 'preview' && e.tone !== 'gone' && e.tone !== 'busy-del' && e.label !== 'Deleting')
+  if (CTL && e.kind === 'preview' && !e.quick && e.tone !== 'gone' && e.tone !== 'busy-del' && e.label !== 'Deleting')
     links.push(`<button class="btn danger sm" data-close="${esc(e.pr)}">Close</button>`);
   const aws = e.aws ? `<span class="aws">AWS console:` +
     [['stack','CloudFormation stack'],['function','Lambda function'],['table','DynamoDB table'],['logs','Logs']]
@@ -111,7 +111,7 @@ function row(e) {
   const sha = e.sha ? ' · commit ' + esc(e.sha) : '';
   return `<div class="row ${e.kind} ${e.tone === 'gone' ? 'gone' : ''} ${e.name === HERE ? 'here' : ''}">
     <span class="name">${esc(e.name)}</span><span class="pill ${esc(e.tone)}">${esc(e.label)}</span>
-    <span class="meta">${e.kind === 'main' ? 'main branch' : 'PR #' + esc(e.pr)} · ${when}${sha}${e.name === HERE ? ' · serving this page' : ''}</span>
+    <span class="meta">${e.kind === 'main' ? 'main branch' : e.quick ? 'quick test environment' : 'PR #' + esc(e.pr)} · ${when}${sha}${e.name === HERE ? ' · serving this page' : ''}</span>
     <span class="links">${links.join('')}</span>${aws}</div>`;
 }
 async function load() {

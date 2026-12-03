@@ -71,6 +71,7 @@ def list_environments(cfn=None, repo: str | None = None, limit: int = 12) -> lis
             "deleted": _iso(s.get("DeletionTime")),
             "url": None,
             "sha": None,
+            "quick": False,
             "pr_url": f"https://github.com/{repo}/pull/{pr}" if pr and repo else None,
             "aws": None if tone == "gone" else console_links(region, name, s["StackId"]),
         }
@@ -81,6 +82,10 @@ def list_environments(cfn=None, repo: str | None = None, limit: int = 12) -> lis
                 params = {p["ParameterKey"]: p["ParameterValue"] for p in st.get("Parameters", [])}
                 row["url"] = outs.get("ApiUrl")
                 row["sha"] = (params.get("GitSha") or "")[:7] or None
+                tags = {t["Key"]: t["Value"] for t in st.get("Tags", [])}
+                quick = tags.get("source") == "quick" or (pr is not None and int(pr) >= 90)
+                if quick:   # created by scripts/quick-env.sh, not by a real pull request
+                    row["quick"], row["pr_url"] = True, None
             except Exception:  # stack vanished between the two calls
                 pass
         rows.append(row)

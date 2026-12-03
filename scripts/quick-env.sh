@@ -21,7 +21,7 @@ case "${1:-}" in
     echo "Creating $STACK from main's image ($SHA)..."
     aws cloudformation deploy --template-file infra/template.yaml --stack-name "$STACK" \
       --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
-      --tags "Project=pulse-demo" "ephemeral=true" "pr=$N" \
+      --tags "Project=pulse-demo" "ephemeral=true" "pr=$N" "source=quick" \
       --parameter-overrides "EnvName=$STACK" "PrNumber=$N" "GitSha=$SHA" "ImageUri=$IMG"
     echo; echo "Ready: $(url "$STACK")"
     echo "Remove with: ./scripts/quick-env.sh delete $N" ;;

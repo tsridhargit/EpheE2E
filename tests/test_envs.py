@@ -73,3 +73,25 @@ def test_console_links_point_at_this_environments_resources():
 def test_deleted_environment_has_no_console_links():
     cfn = FakeCfn([summ("preview-pr-9", "DELETE_COMPLETE", 1, deleted=T0)], {})
     assert list_environments(cfn)[0]["aws"] is None
+
+
+def test_quick_envs_have_no_pr_link():
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+
+    class Cfn:
+        def get_paginator(self, _):
+            class P:
+                def paginate(self_):
+                    return [{"StackSummaries": [
+                        {"StackName": "preview-pr-95", "StackId": "id95", "StackStatus": "CREATE_COMPLETE", "CreationTime": now},
+                        {"StackName": "preview-pr-7", "StackId": "id7", "StackStatus": "CREATE_COMPLETE", "CreationTime": now},
+                    ]}]
+            return P()
+
+        def describe_stacks(self, StackName):
+            return {"Stacks": [{"Outputs": [], "Parameters": [], "Tags": []}]}
+
+    rows = {r["name"]: r for r in list_environments(Cfn(), repo="o/r")}
+    assert rows["preview-pr-95"]["quick"] and rows["preview-pr-95"]["pr_url"] is None
+    assert not rows["preview-pr-7"]["quick"] and rows["preview-pr-7"]["pr_url"].endswith("/pull/7")

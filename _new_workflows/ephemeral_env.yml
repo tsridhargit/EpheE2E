@@ -5,6 +5,11 @@ name: Ephemeral PR Environment
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:      # the demo dashboard also starts the pipeline directly, so a dropped webhook cannot stall a demo
+    inputs:
+      pr:
+        description: Pull request number to (re)deploy
+        required: true
 
 permissions:
   id-token: write       # OIDC -> AWS (github.com runners)
@@ -13,22 +18,48 @@ permissions:
 
 # One deploy/cleanup at a time per PR; never cancel a half-finished CloudFormation update.
 concurrency:
-  group: preview-pr-${{ github.event.pull_request.number }}
+  group: preview-pr-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: false
 
 env:
-  STACK: preview-pr-${{ github.event.pull_request.number }}
+  STACK: preview-pr-${{ github.event.pull_request.number || inputs.pr }}
   AWS_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
   AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'eu-north-1' }}
 
 
 jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      pr: ${{ steps.m.outputs.pr }}
+      sha: ${{ steps.m.outputs.sha }}
+      open: ${{ steps.m.outputs.open }}
+    steps:
+      - id: m
+        uses: actions/github-script@v7
+        with:
+          script: |
+            let pr = context.payload.pull_request;
+            if (!pr) {   // started by the dashboard: look the PR up
+              const n = Number(context.payload.inputs.pr);
+              pr = (await github.rest.pulls.get({ ...context.repo, pull_number: n })).data;
+            }
+            core.setOutput('pr', String(pr.number));
+            core.setOutput('sha', pr.head.sha);
+            core.setOutput('open', pr.state === 'open' ? 'true' : 'false');
+
   deploy_preview:
-    if: github.event.action != 'closed'
+    needs: meta
+    if: github.event.action != 'closed' && needs.meta.outputs.open == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      PR_NUMBER: ${{ needs.meta.outputs.pr }}
+      PR_SHA: ${{ needs.meta.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
 
       - name: Status - started
         uses: ./.github/actions/pr-status
@@ -55,7 +86,7 @@ jobs:
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          IMAGE="$REGISTRY/pulse-demo:${{ github.event.pull_request.head.sha }}"
+          IMAGE="$REGISTRY/pulse-demo:${{ needs.meta.outputs.sha }}"
           docker build --provenance=false -t "$IMAGE" .
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
@@ -78,11 +109,11 @@ jobs:
             --stack-name "$STACK" \
             --capabilities CAPABILITY_IAM \
             --no-fail-on-empty-changeset \
-            --tags "Project=pulse-demo" "ephemeral=true" "pr=${{ github.event.pull_request.number }}" \
+            --tags "Project=pulse-demo" "ephemeral=true" "pr=${{ needs.meta.outputs.pr }}" \
             --parameter-overrides \
               "EnvName=$STACK" \
-              "PrNumber=${{ github.event.pull_request.number }}" \
-              "GitSha=${{ github.event.pull_request.head.sha }}" \
+              "PrNumber=${{ needs.meta.outputs.pr }}" \
+              "GitSha=${{ needs.meta.outputs.sha }}" \
               "ImageUri=${{ steps.img.outputs.image }}"
 
       - name: Resolve preview URL
@@ -108,13 +139,13 @@ jobs:
         with:
           script: |
             const marker = '<!-- ephemeral-env -->';
-            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            const sha = process.env.PR_SHA.slice(0, 7);
             const body = `${marker}\n### 🚀 Preview environment ready\n\n` +
               `| | |\n|---|---|\n| **URL** | ${process.env.PREVIEW_URL} |\n` +
               `| **Stack** | \`${process.env.STACK}\` |\n| **Commit** | \`${sha}\` |\n\n` +
               `Isolated copy of the app with its own database. Deleted automatically when this PR is closed or merged.`;
             const { owner, repo } = context.repo;
-            const issue_number = context.issue.number;
+            const issue_number = Number(process.env.PR_NUMBER);
             const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
             const mine = comments.find(c => c.body && c.body.includes(marker));
             if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
@@ -128,9 +159,12 @@ jobs:
           steps: "[ ] See the pipeline run for the failing step"
 
   cleanup_preview:
+    needs: meta
     if: github.event.action == 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      PR_NUMBER: ${{ needs.meta.outputs.pr }}
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -149,7 +183,7 @@ jobs:
           script: |
             const marker = '<!-- ephemeral-env -->';
             const { owner, repo } = context.repo;
-            const issue_number = context.issue.number;
+            const issue_number = Number(process.env.PR_NUMBER);
             const merged = context.payload.pull_request.merged;
             const body = `${marker}\n### 🧹 Preview environment deleted\n\n` +
               `Stack \`${process.env.STACK}\` was removed because the PR was ${merged ? 'merged' : 'closed'}.`;
