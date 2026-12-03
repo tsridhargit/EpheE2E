@@ -22,7 +22,7 @@ runs:
             .map(s => '- ' + s.trim().replace(/^\[x\]\s*/, '✅ ').replace(/^\[ \]\s*/, '⬜ ')).join('\n');
           const body = `${marker}\n### ${process.env.HEADING}\n\n${list}\n\n[View pipeline run](${run})`;
           const { owner, repo } = context.repo;
-          const issue_number = context.issue.number;
+          const issue_number = Number(process.env.PR_NUMBER) || context.issue.number;
           const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
           const mine = comments.find(c => c.body && c.body.includes(marker));
           if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
